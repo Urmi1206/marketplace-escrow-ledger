@@ -1,0 +1,2164 @@
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title": "PayLedger Wallet API",
+        "description": "Double-entry wallet and payment platform API.\n\n**Money** is always expressed in **minor units** (integer cents / paise).\n\n**Authentication** uses Laravel Sanctum personal access tokens (`Authorization: Bearer {token}`).\n\n**Idempotency**: mutating wallet and payment endpoints require an `Idempotency-Key` header (UUID recommended). Replay with the same key returns the original response.\n\n**Reconciliation** is a read-only operational job (`php artisan ledger:reconcile`), not an HTTP endpoint. See the Reconciliation tag and `ReconciliationReport` schema.",
+        "version": "1.0.0"
+    },
+    "servers": [
+        {
+            "url": "/api",
+            "description": "Application API"
+        }
+    ],
+    "paths": {
+        "/register": {
+            "post": {
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Register a new user",
+                "description": "Creates a user, wallet, ledger account, and returns a Sanctum token.",
+                "operationId": "authRegister",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RegisterRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Registration successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AuthTokenResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Registration successful.",
+                                    "data": {
+                                        "user": {
+                                            "id": 1,
+                                            "name": "Buyer User",
+                                            "email": "buyer@example.com",
+                                            "wallet": {
+                                                "id": 1,
+                                                "currency": "USD",
+                                                "cached_balance": 0,
+                                                "status": "active",
+                                                "created_at": "2026-07-16T10:00:00+00:00",
+                                                "updated_at": "2026-07-16T10:00:00+00:00"
+                                            },
+                                            "created_at": "2026-07-16T10:00:00+00:00",
+                                            "updated_at": "2026-07-16T10:00:00+00:00"
+                                        },
+                                        "token": "1|aBcDeFgHiJkLmNoPqRsTuVwXyZ"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/login": {
+            "post": {
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Login",
+                "description": "Authenticates credentials and issues a new Sanctum personal access token.",
+                "operationId": "authLogin",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/LoginRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Login successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AuthTokenResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Invalid credentials",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/logout": {
+            "post": {
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Logout",
+                "description": "Revokes the current Sanctum access token.",
+                "operationId": "authLogout",
+                "responses": {
+                    "200": {
+                        "description": "Logged out",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageOnlyResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/me": {
+            "get": {
+                "tags": [
+                    "Authentication",
+                    "Wallet"
+                ],
+                "summary": "Current authenticated user",
+                "description": "Returns the authenticated user including wallet (Wallet tag / profile balances).",
+                "operationId": "authMe",
+                "responses": {
+                    "200": {
+                        "description": "Authenticated user",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MeResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/payments/{payment}/capture": {
+            "post": {
+                "tags": [
+                    "Capture"
+                ],
+                "summary": "Capture authorized payment",
+                "description": "Captures an AUTHORIZED payment into escrow (ledger movement). Buyer only. Requires Idempotency-Key. Empty JSON body.",
+                "operationId": "paymentsCapture",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PaymentId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XRequestId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XTraceId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Payment captured",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CapturePaymentResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Payment captured successfully",
+                                    "data": {
+                                        "payment_reference": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+                                        "transaction_reference": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+                                        "payment_status": "captured",
+                                        "ledger_balance": 50000,
+                                        "available_balance": 50000
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Not authorized / invalid status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/wallet/deposit": {
+            "post": {
+                "tags": [
+                    "Deposit",
+                    "Wallet"
+                ],
+                "summary": "Deposit funds",
+                "description": "Credits the authenticated user wallet via double-entry ledger posting. Requires Idempotency-Key.",
+                "operationId": "walletDeposit",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XRequestId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XTraceId"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/MoneyRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Deposit successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DepositWithdrawResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Deposit successful",
+                                    "data": {
+                                        "transaction_reference": "d3b07384-d113-4ec6-a5d7-fc2e87900b87",
+                                        "ledger_balance": 100000,
+                                        "available_balance": 100000
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation / business rule error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/payments/authorize": {
+            "post": {
+                "tags": [
+                    "Authorize"
+                ],
+                "summary": "Authorize payment (place hold)",
+                "description": "Creates an AUTHORIZED payment and ACTIVE hold against the buyer available balance. No ledger movement until capture. Requires Idempotency-Key.",
+                "operationId": "paymentsAuthorize",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XRequestId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XTraceId"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AuthorizePaymentRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Payment authorized",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AuthorizePaymentResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Payment authorized",
+                                    "data": {
+                                        "payment_reference": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+                                        "hold_reference": "12",
+                                        "ledger_balance": 100000,
+                                        "held_balance": 50000,
+                                        "available_balance": 50000
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation / insufficient available balance",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/payments/{payment}/refund": {
+            "post": {
+                "tags": [
+                    "Refund"
+                ],
+                "summary": "Refund payment",
+                "description": "Refunds all or part of a CAPTURED or PARTIALLY_REFUNDED payment. Buyer or seller. Requires Idempotency-Key.",
+                "operationId": "paymentsRefund",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PaymentId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XRequestId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XTraceId"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RefundRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Refund completed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RefundResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Refund completed",
+                                    "data": {
+                                        "payment_reference": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+                                        "refund_amount": 10000,
+                                        "remaining_refundable": 40000,
+                                        "payment_status": "partially_refunded"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid status / amount exceeds remaining",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/payments/{payment}/release": {
+            "post": {
+                "tags": [
+                    "Release"
+                ],
+                "summary": "Release escrow to seller",
+                "description": "Releases a CAPTURED payment from escrow to the seller (minus platform fee). Buyer or seller. Requires Idempotency-Key. Empty JSON body.",
+                "operationId": "paymentsRelease",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PaymentId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XRequestId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XTraceId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Escrow released",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReleaseEscrowResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Escrow released successfully",
+                                    "data": {
+                                        "payment_reference": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+                                        "seller_amount": 47500,
+                                        "platform_fee": 2500,
+                                        "transaction_reference": "c3d4e5f6-a7b8-9012-cdef-123456789012",
+                                        "payment_status": "released"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Not participant / invalid status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/ledger/transactions/{transaction}/reverse": {
+            "post": {
+                "tags": [
+                    "Reversal"
+                ],
+                "summary": "Reverse ledger transaction",
+                "description": "Creates a reversing double-entry for a POSTED ledger transaction. Requires Idempotency-Key. Empty JSON body.",
+                "operationId": "ledgerReverse",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/TransactionId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XRequestId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XTraceId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Transaction reversed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReverseTransactionResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Transaction reversed successfully",
+                                    "data": {
+                                        "original_transaction": "d3b07384-d113-4ec6-a5d7-fc2e87900b87",
+                                        "reversal_transaction": "f1e2d3c4-b5a6-9780-1234-567890abcdef",
+                                        "status": "reversed"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Not posted / already reversed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/wallet/statement": {
+            "get": {
+                "tags": [
+                    "Statement",
+                    "Wallet"
+                ],
+                "summary": "Wallet statement",
+                "description": "Returns a paginated statement for the authenticated user wallet over a date range, including opening/closing/held/available balances and running balance per line.",
+                "operationId": "walletStatement",
+                "parameters": [
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD). Parsed as start of day.",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "date",
+                            "example": "2026-07-01"
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD), must be on or after from. Parsed as end of day.",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "date",
+                            "example": "2026-07-16"
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "description": "Page size (1–100). Defaults to 15.",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "example": 15,
+                            "maximum": 100,
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "Page number. Defaults to 1.",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "example": 1,
+                            "minimum": 1
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Statement retrieved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StatementResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Wallet statement retrieved successfully",
+                                    "data": {
+                                        "opening_balance": 0,
+                                        "closing_balance": 40000,
+                                        "held_balance": 0,
+                                        "available_balance": 40000,
+                                        "transactions": [
+                                            {
+                                                "reference": "d3b07384-d113-4ec6-a5d7-fc2e87900b87",
+                                                "type": "deposit",
+                                                "description": "Wallet deposit",
+                                                "amount": 100000,
+                                                "running_balance": 100000,
+                                                "created_at": "2026-07-10T10:00:00+00:00"
+                                            }
+                                        ],
+                                        "meta": {
+                                            "current_page": 1,
+                                            "per_page": 15,
+                                            "total": 1,
+                                            "last_page": 1,
+                                            "from": 1,
+                                            "to": 1
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/wallet/transfer": {
+            "post": {
+                "tags": [
+                    "Transfer",
+                    "Wallet"
+                ],
+                "summary": "Transfer funds",
+                "description": "Moves funds from the authenticated user wallet to another user wallet (same currency). Requires Idempotency-Key.",
+                "operationId": "walletTransfer",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XRequestId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XTraceId"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/TransferRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Transfer completed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TransferResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Transfer completed successfully",
+                                    "data": {
+                                        "transaction_reference": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                                        "sender_balance": 85000,
+                                        "recipient_balance": 15000,
+                                        "available_balance": 85000
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation / business rule error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/payments/{payment}/void": {
+            "post": {
+                "tags": [
+                    "Void"
+                ],
+                "summary": "Void authorization",
+                "description": "Voids an AUTHORIZED payment and releases the ACTIVE hold. Buyer only. Requires Idempotency-Key. Empty JSON body.",
+                "operationId": "paymentsVoid",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PaymentId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XRequestId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XTraceId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Authorization voided",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/VoidAuthorizationResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Authorization voided successfully",
+                                    "data": {
+                                        "payment_reference": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+                                        "payment_status": "voided",
+                                        "held_balance": 0,
+                                        "available_balance": 100000
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Not buyer / invalid status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/wallet/withdraw": {
+            "post": {
+                "tags": [
+                    "Withdraw",
+                    "Wallet"
+                ],
+                "summary": "Withdraw funds",
+                "description": "Debits the authenticated user wallet via double-entry ledger posting. Requires Idempotency-Key. Fails if available balance is insufficient.",
+                "operationId": "walletWithdraw",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XRequestId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/XTraceId"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/MoneyRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Withdrawal successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DepositWithdrawResponse"
+                                },
+                                "example": {
+                                    "success": true,
+                                    "message": "Withdrawal successful",
+                                    "data": {
+                                        "transaction_reference": "e4c18495-e224-5fd7-b6e8-0d3f98011c98",
+                                        "ledger_balance": 90000,
+                                        "available_balance": 90000
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation / insufficient funds",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/_docs/reconciliation": {
+            "get": {
+                "tags": [
+                    "Reconciliation"
+                ],
+                "summary": "Ledger reconciliation (CLI only — not an HTTP endpoint)",
+                "description": "**This is documentation only.** There is no HTTP route for reconciliation.\n\nRun the read-only Artisan command:\n\n```bash\nphp artisan ledger:reconcile\n```\n\nThe command writes a JSON report matching the `ReconciliationReport` schema (typically under `storage/app/reconciliation/`). It is scheduled daily.",
+                "operationId": "docsReconciliationCli",
+                "responses": {
+                    "200": {
+                        "description": "Illustrative payload of the JSON report written by the CLI (not returned over HTTP)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReconciliationReport"
+                                },
+                                "example": {
+                                    "generated_at": "2026-07-16T18:00:00+00:00",
+                                    "accounts_checked": 12,
+                                    "wallets_checked": 3,
+                                    "payments_checked": 5,
+                                    "holds_checked": 2,
+                                    "transactions_checked": 40,
+                                    "discrepancies_found": 0,
+                                    "warnings": [],
+                                    "discrepancies": [],
+                                    "checks": {
+                                        "ledger_balanced": true,
+                                        "wallet_balances_match": true,
+                                        "holds_valid": true,
+                                        "money_conserved": true
+                                    },
+                                    "report_path": "storage/app/reconciliation/report-2026-07-16.json"
+                                }
+                            }
+                        }
+                    }
+                },
+                "deprecated": true
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "Currency": {
+                "type": "string",
+                "example": "INR",
+                "enum": [
+                    "USD",
+                    "EUR",
+                    "GBP",
+                    "INR"
+                ]
+            },
+            "WalletStatus": {
+                "type": "string",
+                "example": "active",
+                "enum": [
+                    "active",
+                    "suspended"
+                ]
+            },
+            "PaymentStatus": {
+                "type": "string",
+                "example": "authorized",
+                "enum": [
+                    "authorized",
+                    "captured",
+                    "released",
+                    "voided",
+                    "refunded",
+                    "partially_refunded",
+                    "failed",
+                    "reversed",
+                    "expired"
+                ]
+            },
+            "TransactionStatus": {
+                "type": "string",
+                "example": "posted",
+                "enum": [
+                    "pending",
+                    "posted",
+                    "reversed",
+                    "failed"
+                ]
+            },
+            "Wallet": {
+                "required": [
+                    "id",
+                    "currency",
+                    "cached_balance",
+                    "status"
+                ],
+                "properties": {
+                    "id": {
+                        "description": "Reusable OpenAPI component schemas matching API Resources and Form Requests.",
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "currency": {
+                        "$ref": "#/components/schemas/Currency"
+                    },
+                    "cached_balance": {
+                        "description": "Cached ledger balance in minor units",
+                        "type": "integer",
+                        "example": 100000
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/WalletStatus"
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "example": "2026-07-16T10:00:00+00:00",
+                        "nullable": true
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "example": "2026-07-16T10:00:00+00:00",
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "User": {
+                "required": [
+                    "id",
+                    "name",
+                    "email"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "name": {
+                        "type": "string",
+                        "example": "Buyer User"
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "example": "buyer@example.com"
+                    },
+                    "wallet": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/Wallet"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "example": "2026-07-16T10:00:00+00:00",
+                        "nullable": true
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "example": "2026-07-16T10:00:00+00:00",
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "ApiError": {
+                "required": [
+                    "success",
+                    "message",
+                    "errors"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": false
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Validation failed."
+                    },
+                    "errors": {
+                        "type": "object",
+                        "example": {
+                            "amount": [
+                                "The amount field is required."
+                            ]
+                        },
+                        "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                },
+                "type": "object"
+            },
+            "RegisterRequest": {
+                "required": [
+                    "name",
+                    "email",
+                    "password",
+                    "password_confirmation"
+                ],
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "example": "Buyer User",
+                        "maxLength": 255
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "example": "buyer@example.com"
+                    },
+                    "password": {
+                        "type": "string",
+                        "format": "password",
+                        "example": "password"
+                    },
+                    "password_confirmation": {
+                        "type": "string",
+                        "format": "password",
+                        "example": "password"
+                    }
+                },
+                "type": "object"
+            },
+            "LoginRequest": {
+                "required": [
+                    "email",
+                    "password"
+                ],
+                "properties": {
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "example": "buyer@example.com"
+                    },
+                    "password": {
+                        "type": "string",
+                        "format": "password",
+                        "example": "password"
+                    }
+                },
+                "type": "object"
+            },
+            "AuthTokenData": {
+                "required": [
+                    "user",
+                    "token"
+                ],
+                "properties": {
+                    "user": {
+                        "$ref": "#/components/schemas/User"
+                    },
+                    "token": {
+                        "type": "string",
+                        "example": "1|aBcDeFgHiJkLmNoPqRsTuVwXyZ"
+                    }
+                },
+                "type": "object"
+            },
+            "AuthTokenResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Login successful."
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/AuthTokenData"
+                    }
+                },
+                "type": "object"
+            },
+            "MeResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Authenticated user retrieved successfully."
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/User"
+                    }
+                },
+                "type": "object"
+            },
+            "MessageOnlyResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Logged out successfully."
+                    },
+                    "data": {
+                        "example": null,
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "MoneyRequest": {
+                "required": [
+                    "amount",
+                    "currency"
+                ],
+                "properties": {
+                    "amount": {
+                        "description": "Amount in minor units",
+                        "type": "integer",
+                        "example": 10000,
+                        "minimum": 1
+                    },
+                    "currency": {
+                        "$ref": "#/components/schemas/Currency"
+                    }
+                },
+                "type": "object"
+            },
+            "DepositWithdrawData": {
+                "required": [
+                    "transaction_reference",
+                    "ledger_balance",
+                    "available_balance"
+                ],
+                "properties": {
+                    "transaction_reference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "example": "d3b07384-d113-4ec6-a5d7-fc2e87900b87"
+                    },
+                    "ledger_balance": {
+                        "type": "integer",
+                        "example": 100000
+                    },
+                    "available_balance": {
+                        "type": "integer",
+                        "example": 100000
+                    }
+                },
+                "type": "object"
+            },
+            "DepositWithdrawResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Deposit successful"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/DepositWithdrawData"
+                    }
+                },
+                "type": "object"
+            },
+            "TransferRequest": {
+                "required": [
+                    "recipient_id",
+                    "amount",
+                    "currency"
+                ],
+                "properties": {
+                    "recipient_id": {
+                        "description": "Recipient user id (not self)",
+                        "type": "integer",
+                        "example": 2
+                    },
+                    "amount": {
+                        "type": "integer",
+                        "example": 15000,
+                        "minimum": 1
+                    },
+                    "currency": {
+                        "$ref": "#/components/schemas/Currency"
+                    },
+                    "description": {
+                        "type": "string",
+                        "example": "Payment for invoice #42",
+                        "nullable": true,
+                        "maxLength": 255
+                    }
+                },
+                "type": "object"
+            },
+            "TransferData": {
+                "required": [
+                    "transaction_reference",
+                    "sender_balance",
+                    "recipient_balance",
+                    "available_balance"
+                ],
+                "properties": {
+                    "transaction_reference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                    },
+                    "sender_balance": {
+                        "type": "integer",
+                        "example": 85000
+                    },
+                    "recipient_balance": {
+                        "type": "integer",
+                        "example": 15000
+                    },
+                    "available_balance": {
+                        "description": "Sender available balance after transfer",
+                        "type": "integer",
+                        "example": 85000
+                    }
+                },
+                "type": "object"
+            },
+            "TransferResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Transfer completed successfully"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/TransferData"
+                    }
+                },
+                "type": "object"
+            },
+            "AuthorizePaymentRequest": {
+                "required": [
+                    "seller_wallet_id",
+                    "amount",
+                    "currency"
+                ],
+                "properties": {
+                    "seller_wallet_id": {
+                        "type": "integer",
+                        "example": 2
+                    },
+                    "amount": {
+                        "type": "integer",
+                        "example": 50000,
+                        "minimum": 1
+                    },
+                    "currency": {
+                        "$ref": "#/components/schemas/Currency"
+                    },
+                    "expires_in_minutes": {
+                        "description": "Defaults to 30",
+                        "type": "integer",
+                        "example": 30,
+                        "maximum": 10080,
+                        "minimum": 1
+                    }
+                },
+                "type": "object"
+            },
+            "AuthorizePaymentData": {
+                "required": [
+                    "payment_reference",
+                    "hold_reference",
+                    "ledger_balance",
+                    "held_balance",
+                    "available_balance"
+                ],
+                "properties": {
+                    "payment_reference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "example": "pay-ref-uuid"
+                    },
+                    "hold_reference": {
+                        "description": "Hold primary key as string",
+                        "type": "string",
+                        "example": "12"
+                    },
+                    "ledger_balance": {
+                        "type": "integer",
+                        "example": 100000
+                    },
+                    "held_balance": {
+                        "type": "integer",
+                        "example": 50000
+                    },
+                    "available_balance": {
+                        "type": "integer",
+                        "example": 50000
+                    }
+                },
+                "type": "object"
+            },
+            "AuthorizePaymentResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Payment authorized"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/AuthorizePaymentData"
+                    }
+                },
+                "type": "object"
+            },
+            "CapturePaymentData": {
+                "required": [
+                    "payment_reference",
+                    "transaction_reference",
+                    "payment_status",
+                    "ledger_balance",
+                    "available_balance"
+                ],
+                "properties": {
+                    "payment_reference": {
+                        "type": "string",
+                        "example": "pay-ref-uuid"
+                    },
+                    "transaction_reference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "example": "escrow-tx-uuid"
+                    },
+                    "payment_status": {
+                        "$ref": "#/components/schemas/PaymentStatus"
+                    },
+                    "ledger_balance": {
+                        "type": "integer",
+                        "example": 50000
+                    },
+                    "available_balance": {
+                        "type": "integer",
+                        "example": 50000
+                    }
+                },
+                "type": "object"
+            },
+            "CapturePaymentResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Payment captured"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/CapturePaymentData"
+                    }
+                },
+                "type": "object"
+            },
+            "ReleaseEscrowData": {
+                "required": [
+                    "payment_reference",
+                    "seller_amount",
+                    "platform_fee",
+                    "transaction_reference",
+                    "payment_status"
+                ],
+                "properties": {
+                    "payment_reference": {
+                        "type": "string",
+                        "example": "pay-ref-uuid"
+                    },
+                    "seller_amount": {
+                        "type": "integer",
+                        "example": 47500
+                    },
+                    "platform_fee": {
+                        "type": "integer",
+                        "example": 2500
+                    },
+                    "transaction_reference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "example": "release-tx-uuid"
+                    },
+                    "payment_status": {
+                        "$ref": "#/components/schemas/PaymentStatus"
+                    }
+                },
+                "type": "object"
+            },
+            "ReleaseEscrowResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Escrow released"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/ReleaseEscrowData"
+                    }
+                },
+                "type": "object"
+            },
+            "RefundRequest": {
+                "required": [
+                    "amount"
+                ],
+                "properties": {
+                    "amount": {
+                        "description": "Refund amount in minor units",
+                        "type": "integer",
+                        "example": 10000,
+                        "minimum": 1
+                    }
+                },
+                "type": "object"
+            },
+            "RefundData": {
+                "required": [
+                    "payment_reference",
+                    "refund_amount",
+                    "remaining_refundable",
+                    "payment_status"
+                ],
+                "properties": {
+                    "payment_reference": {
+                        "type": "string",
+                        "example": "pay-ref-uuid"
+                    },
+                    "refund_amount": {
+                        "type": "integer",
+                        "example": 10000
+                    },
+                    "remaining_refundable": {
+                        "type": "integer",
+                        "example": 40000
+                    },
+                    "payment_status": {
+                        "$ref": "#/components/schemas/PaymentStatus"
+                    }
+                },
+                "type": "object"
+            },
+            "RefundResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Refund completed"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/RefundData"
+                    }
+                },
+                "type": "object"
+            },
+            "VoidAuthorizationData": {
+                "required": [
+                    "payment_reference",
+                    "payment_status",
+                    "held_balance",
+                    "available_balance"
+                ],
+                "properties": {
+                    "payment_reference": {
+                        "type": "string",
+                        "example": "pay-ref-uuid"
+                    },
+                    "payment_status": {
+                        "$ref": "#/components/schemas/PaymentStatus"
+                    },
+                    "held_balance": {
+                        "type": "integer",
+                        "example": 0
+                    },
+                    "available_balance": {
+                        "type": "integer",
+                        "example": 100000
+                    }
+                },
+                "type": "object"
+            },
+            "VoidAuthorizationResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Authorization voided"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/VoidAuthorizationData"
+                    }
+                },
+                "type": "object"
+            },
+            "ReverseTransactionData": {
+                "required": [
+                    "original_transaction",
+                    "reversal_transaction",
+                    "status"
+                ],
+                "properties": {
+                    "original_transaction": {
+                        "type": "string",
+                        "format": "uuid",
+                        "example": "original-tx-uuid"
+                    },
+                    "reversal_transaction": {
+                        "type": "string",
+                        "format": "uuid",
+                        "example": "reversal-tx-uuid"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/TransactionStatus"
+                    }
+                },
+                "type": "object"
+            },
+            "ReverseTransactionResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Transaction reversed successfully"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/ReverseTransactionData"
+                    }
+                },
+                "type": "object"
+            },
+            "StatementLine": {
+                "required": [
+                    "reference",
+                    "type",
+                    "amount",
+                    "running_balance",
+                    "created_at"
+                ],
+                "properties": {
+                    "reference": {
+                        "type": "string",
+                        "example": "d3b07384-d113-4ec6-a5d7-fc2e87900b87"
+                    },
+                    "type": {
+                        "type": "string",
+                        "example": "deposit"
+                    },
+                    "description": {
+                        "type": "string",
+                        "example": "Wallet deposit",
+                        "nullable": true
+                    },
+                    "amount": {
+                        "description": "Signed amount for the wallet (debit +, credit -)",
+                        "type": "integer",
+                        "example": 10000
+                    },
+                    "running_balance": {
+                        "type": "integer",
+                        "example": 10000
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "example": "2026-07-16T10:00:00+00:00"
+                    }
+                },
+                "type": "object"
+            },
+            "StatementPagination": {
+                "required": [
+                    "current_page",
+                    "per_page",
+                    "total",
+                    "last_page"
+                ],
+                "properties": {
+                    "current_page": {
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "per_page": {
+                        "type": "integer",
+                        "example": 15
+                    },
+                    "total": {
+                        "type": "integer",
+                        "example": 2
+                    },
+                    "last_page": {
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "from": {
+                        "type": "integer",
+                        "example": 1,
+                        "nullable": true
+                    },
+                    "to": {
+                        "type": "integer",
+                        "example": 2,
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "StatementData": {
+                "required": [
+                    "opening_balance",
+                    "closing_balance",
+                    "held_balance",
+                    "available_balance",
+                    "transactions",
+                    "meta"
+                ],
+                "properties": {
+                    "opening_balance": {
+                        "type": "integer",
+                        "example": 0
+                    },
+                    "closing_balance": {
+                        "type": "integer",
+                        "example": 40000
+                    },
+                    "held_balance": {
+                        "type": "integer",
+                        "example": 0
+                    },
+                    "available_balance": {
+                        "type": "integer",
+                        "example": 40000
+                    },
+                    "transactions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/StatementLine"
+                        }
+                    },
+                    "meta": {
+                        "$ref": "#/components/schemas/StatementPagination"
+                    }
+                },
+                "type": "object"
+            },
+            "StatementResponse": {
+                "required": [
+                    "success",
+                    "message",
+                    "data"
+                ],
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "message": {
+                        "type": "string",
+                        "example": "Wallet statement retrieved successfully"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/StatementData"
+                    }
+                },
+                "type": "object"
+            },
+            "ReconciliationChecks": {
+                "properties": {
+                    "ledger_balanced": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "wallet_balances_match": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "holds_valid": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "money_conserved": {
+                        "type": "boolean",
+                        "example": true
+                    }
+                },
+                "type": "object"
+            },
+            "ReconciliationReport": {
+                "description": "JSON report written by `php artisan ledger:reconcile` (read-only).",
+                "required": [
+                    "generated_at",
+                    "accounts_checked",
+                    "wallets_checked",
+                    "payments_checked",
+                    "holds_checked",
+                    "transactions_checked",
+                    "discrepancies_found",
+                    "warnings",
+                    "discrepancies",
+                    "checks"
+                ],
+                "properties": {
+                    "generated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "example": "2026-07-16T18:00:00+00:00"
+                    },
+                    "accounts_checked": {
+                        "type": "integer",
+                        "example": 12
+                    },
+                    "wallets_checked": {
+                        "type": "integer",
+                        "example": 3
+                    },
+                    "payments_checked": {
+                        "type": "integer",
+                        "example": 5
+                    },
+                    "holds_checked": {
+                        "type": "integer",
+                        "example": 2
+                    },
+                    "transactions_checked": {
+                        "type": "integer",
+                        "example": 40
+                    },
+                    "discrepancies_found": {
+                        "type": "integer",
+                        "example": 0
+                    },
+                    "warnings": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "example": []
+                    },
+                    "discrepancies": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "example": []
+                    },
+                    "checks": {
+                        "$ref": "#/components/schemas/ReconciliationChecks"
+                    },
+                    "report_path": {
+                        "type": "string",
+                        "example": "storage/app/reconciliation/report-2026-07-16.json",
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            }
+        },
+        "parameters": {
+            "IdempotencyKey": {
+                "name": "Idempotency-Key",
+                "in": "header",
+                "description": "Required unique key for safe retries of mutating requests.",
+                "required": true,
+                "schema": {
+                    "type": "string",
+                    "example": "9f3c2a1e-7b4d-4e6a-9c1f-2d8e0b5a4c31"
+                }
+            },
+            "XRequestId": {
+                "name": "X-Request-Id",
+                "in": "header",
+                "description": "Optional client request correlation id (defaults to a new UUID).",
+                "required": false,
+                "schema": {
+                    "type": "string",
+                    "format": "uuid"
+                }
+            },
+            "XTraceId": {
+                "name": "X-Trace-Id",
+                "in": "header",
+                "description": "Optional distributed trace id (defaults to a new UUID).",
+                "required": false,
+                "schema": {
+                    "type": "string",
+                    "format": "uuid"
+                }
+            },
+            "PaymentId": {
+                "name": "payment",
+                "in": "path",
+                "description": "Payment ID (numeric route parameter).",
+                "required": true,
+                "schema": {
+                    "type": "integer",
+                    "example": 1
+                }
+            },
+            "TransactionId": {
+                "name": "transaction",
+                "in": "path",
+                "description": "Ledger transaction ID (numeric route parameter).",
+                "required": true,
+                "schema": {
+                    "type": "integer",
+                    "example": 1
+                }
+            }
+        },
+        "securitySchemes": {
+            "sanctum": {
+                "type": "http",
+                "description": "Sanctum personal access token from POST /login or POST /register. Send as: Bearer {token}",
+                "bearerFormat": "Sanctum",
+                "scheme": "bearer"
+            }
+        }
+    },
+    "tags": [
+        {
+            "name": "Authentication",
+            "description": "Register, login, logout, and current user"
+        },
+        {
+            "name": "Wallet",
+            "description": "Wallet balances via authenticated user profile and statement"
+        },
+        {
+            "name": "Deposit",
+            "description": "Credit funds to the authenticated user wallet"
+        },
+        {
+            "name": "Withdraw",
+            "description": "Debit funds from the authenticated user wallet"
+        },
+        {
+            "name": "Transfer",
+            "description": "Move funds between user wallets"
+        },
+        {
+            "name": "Authorize",
+            "description": "Place an ACTIVE hold (authorize payment) without ledger movement"
+        },
+        {
+            "name": "Capture",
+            "description": "Capture an authorized payment into escrow"
+        },
+        {
+            "name": "Release",
+            "description": "Release escrow to seller with platform fee"
+        },
+        {
+            "name": "Refund",
+            "description": "Refund a captured or partially refunded payment"
+        },
+        {
+            "name": "Void",
+            "description": "Void an authorization and release the hold"
+        },
+        {
+            "name": "Reversal",
+            "description": "Reverse a posted ledger transaction"
+        },
+        {
+            "name": "Statement",
+            "description": "Paginated wallet statement for a date range"
+        },
+        {
+            "name": "Reconciliation",
+            "description": "Read-only ledger reconciliation (CLI).\n\nRun: `php artisan ledger:reconcile`\n\nPersists a JSON report matching the `ReconciliationReport` schema. Scheduled daily. No HTTP route by design."
+        }
+    ]
+}

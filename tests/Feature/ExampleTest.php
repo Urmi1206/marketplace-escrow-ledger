@@ -1,19 +1,25 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Tests\Feature;
 
-// use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-class ExampleTest extends TestCase
+final class ExampleTest extends TestCase
 {
-    /**
-     * A basic test example.
-     */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_home_redirects_guests_to_login(): void
     {
-        $response = $this->get('/');
+        $this->get('/')
+            ->assertRedirect('/dashboard');
 
-        $response->assertStatus(200);
+        $this->get('/dashboard')
+            ->assertRedirect(route('login'));
+    }
+
+    public function test_login_page_is_reachable(): void
+    {
+        $this->get(route('login'))
+            ->assertOk();
     }
 }
